@@ -1,44 +1,82 @@
-"""Compatibility for the DEV catalog while its upstream lacks source filtering."""
+"""Serve a complete local copy of the public archive catalog in DEV.
+
+Only discovery metadata is persisted. Keep the last complete copy if BoscoChat
+times out; a user request never waits for the upstream pagination.
+"""
 
 import asyncio
+import json
+import logging
+from pathlib import Path
 from time import monotonic
 
 import httpx
+from pydantic import BaseModel
 
 PAGE_SIZE = 24
-MAX_UPSTREAM_PAGES = 80
-CACHE_SECONDS = 180
+MAX_UPSTREAM_PAGES = 100
+CACHE_SECONDS = 12 * 60 * 60
+RETRY_SECONDS = 60 * 60
+UPSTREAM_URL = "https://boscochat.com/api/archive/catalog"
+SEED = Path(__file__).resolve().parents[1] / "data/archive_catalog.json"
+logger = logging.getLogger(__name__)
+
+
+class ArchiveIssue(BaseModel):
+    id: int
+    publication: str
+    publication_year: int
+    first_page: int
+    has_cover: bool = False
+
+
+class ArchiveCatalog(BaseModel):
+    issues: list[ArchiveIssue]
+    has_more: bool
+
+
+async def download_catalog() -> list[ArchiveIssue]:
+    issues: dict[int, ArchiveIssue] = {}
+    async with httpx.AsyncClient(timeout=15) as client:
+        for page in range(1, MAX_UPSTREAM_PAGES + 1):
+            response = await client.get(UPSTREAM_URL, params={"page": page})
+            response.raise_for_status()
+            batch = ArchiveCatalog.model_validate_json(response.content)
+            if (batch.has_more and len(batch.issues) != PAGE_SIZE) or len(batch.issues) > PAGE_SIZE:
+                raise ValueError("Invalid archive page size")
+            for issue in batch.issues:
+                if issue.id in issues:
+                    raise ValueError("Archive changed during pagination")
+                issues[issue.id] = issue
+            if not batch.has_more:
+                if not issues:
+                    raise ValueError("Refusing to replace catalog with an empty response")
+                return list(issues.values())
+            await asyncio.sleep(2.5)  # Upstream allows 30 requests per minute.
+    raise ValueError("Archive exceeds the DEV snapshot page limit")
 
 
 class LegacyArchiveCatalog:
-    def __init__(self) -> None:
-        self.lock = asyncio.Lock()
-        self.expires = 0.0
-        self.issues: dict[int, dict] = {}
-        self.next_page = 1
-        self.complete = False
+    def __init__(self, path: Path = SEED) -> None:
+        self.issues = [ArchiveIssue.model_validate(row) for row in json.loads(path.read_text(encoding="utf-8"))]
+        self.refresh_at = monotonic() + CACHE_SECONDS
+        self.refresh_task: asyncio.Task | None = None
 
-    async def filtered_page(self, fetch_page, publication: str, page: int) -> dict:
+    def page(self, publication: str | None, page: int) -> ArchiveCatalog:
+        if monotonic() >= self.refresh_at and (self.refresh_task is None or self.refresh_task.done()):
+            self.refresh_task = asyncio.create_task(self.refresh())
+        matches = self.issues if publication is None else [
+            issue for issue in self.issues if issue.publication == publication
+        ]
         offset = (page - 1) * PAGE_SIZE
-        target = offset + PAGE_SIZE + 1
-        async with asyncio.timeout(25), self.lock:
-            if monotonic() >= self.expires:
-                self.issues.clear()
-                self.next_page = 1
-                self.complete = False
-                self.expires = monotonic() + CACHE_SECONDS
+        return ArchiveCatalog(issues=matches[offset:offset + PAGE_SIZE], has_more=len(matches) > offset + PAGE_SIZE)
 
-            def matches():
-                return [issue for issue in self.issues.values() if issue["publication"] == publication]
-
-            found = matches()
-            while len(found) < target and not self.complete:
-                if self.next_page > MAX_UPSTREAM_PAGES:
-                    raise httpx.RequestError("Legacy archive catalog exceeds the page limit")
-                catalog = await fetch_page(self.next_page)
-                for issue in catalog.issues:
-                    self.issues.setdefault(issue.id, issue.model_dump())
-                self.next_page += 1
-                self.complete = not catalog.has_more
-                found = matches()
-            return {"issues": found[offset:offset + PAGE_SIZE], "has_more": len(found) > offset + PAGE_SIZE}
+    async def refresh(self) -> None:
+        try:
+            async with asyncio.timeout(25 * 60):
+                self.issues = await download_catalog()
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            logger.warning("BoscoChat catalog refresh failed; retaining last complete catalog")
+            self.refresh_at = monotonic() + RETRY_SECONDS
+        else:
+            self.refresh_at = monotonic() + CACHE_SECONDS

@@ -34,4 +34,31 @@ describe('MagazinesListComponent archive sources', () => {
     fixture.componentInstance.loadArchive();
     expect(catalog.calls.allArgs()).toEqual([[1, ''], [1, 'Boletín Salesiano'], [2, 'Boletín Salesiano']]);
   });
+
+  it('shows titles without waiting for cover or PDF requests', async () => {
+    const cover = jasmine.createSpy('getArchiveCover').and.returnValue(new Subject<Blob>());
+    const pdf = jasmine.createSpy('getMagazineFileBlob').and.returnValue(new Subject<Blob>());
+    await TestBed.configureTestingModule({
+      imports: [MagazinesListComponent],
+      providers: [
+        provideRouter([]),
+        { provide: MagazinesService, useValue: {
+          getArchiveCatalog: () => of({ issues: [{
+            id: 2, publication: 'Boletín Salesiano', publication_year: 2008, first_page: 1, has_cover: true,
+          }], has_more: false }),
+          getArchiveCover: cover,
+          getMagazines: () => of([{ id: 3, title: 'Revista local', created_at: '2026-01-01' }]),
+          getMagazineFileBlob: pdf,
+        } },
+        { provide: AuthService, useValue: { hasPermission: () => false } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(MagazinesListComponent);
+    fixture.detectChanges();
+    const screen: HTMLElement = fixture.nativeElement;
+    expect(screen.querySelector('.archive-title')?.textContent).toContain('Boletín Salesiano · 2008');
+    expect(screen.querySelector('.magazine-title')?.textContent).toContain('Revista local');
+    expect(screen.querySelector('.loading-container')).toBeNull();
+    expect(screen.querySelectorAll('app-magazine-cover').length).toBe(2);
+  });
 });

@@ -53,3 +53,16 @@ Los emails y los push están desactivados en DEV, para impedir notificaciones ac
 DEV añade una instancia EC2 t3.small, un volumen EBS cifrado de 24 GiB, una IPv4 pública, una distribución CloudFront, almacenamiento S3 y ECR.
 Revisar costes reales mensualmente. El equipo puede detener la EC2 DEV cuando no se necesite, teniendo en cuenta que el backend de pruebas quedará inaccesible durante ese periodo.
 Configurar snapshots periódicos del volumen DEV solo si los datos de prueba necesitan conservación; su pérdida no debe afectar a producción.
+
+### Archivo de revistas en DEV
+
+- El catálogo inicial usa una copia de los metadatos públicos de BoscoChat (ID, fuente, año y
+  primera página). Se recalcula fuera de las peticiones de usuario y solo se sustituye si se
+  descargan todas las páginas sin duplicados. Un fallo conserva la última copia completa.
+- Las miniaturas derivadas se guardan por ID de catálogo, como JPEG de un máximo de 320 px en su
+  lado mayor, bajo `/opt/boscogest-dev/archive-covers` en la instancia DEV. Compose lo monta en
+  solo lectura. No se publica en el bucket de frontend ni se montan PDFs. Solo socios activos
+  pueden solicitarlas; si falta una portada, el título y el enlace siguen disponibles.
+- Al importar una portada de prueba, confirmar previamente la correspondencia exacta entre la
+  publicación, el número o año y el ID de catálogo. Los archivos se nombran `<ID>.jpg` y se
+  colocan de forma atómica. No copiar claves, credenciales ni documentos originales a DEV.

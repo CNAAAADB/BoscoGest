@@ -16,6 +16,7 @@ export interface ArchiveIssue {
   publication: string;
   publication_year: number;
   first_page: number;
+  has_cover?: boolean;
 }
 
 export interface ArchiveCatalog {
@@ -38,6 +39,10 @@ export class MagazinesService {
    */
   getArchivePage(id: number, page: number) {
     return this.http.get(`${this.apiUrl}/archive/${id}/pages/${page}`, { observe: 'response', responseType: 'blob' });
+  }
+
+  getArchiveCover(id: number): Observable<Blob> {
+    return this.http.get(`${this.apiUrl}/archive/${id}/cover`, { responseType: 'blob' });
   }
 
   getArchiveCatalog(page: number, publication: ArchivePublication = ''): Observable<ArchiveCatalog> {
