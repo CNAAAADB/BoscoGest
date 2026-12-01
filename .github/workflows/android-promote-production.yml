@@ -1,0 +1,99 @@
+name: Android - promote existing closed release to production
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: Código exacto del bundle ya publicado en prueba cerrada
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths: ['.github/workflows/android-promote-production.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boscogest-android-bundle-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && contains(github.event.head_commit.message, '[promote-production-19]')))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Google authentication
+        run: python -m pip install google-auth==2.41.1 requests==2.32.5
+      - name: Promote existing version without re-uploading
+        env:
+          PLAY_CREDENTIAL: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          CLOSED_TRACK: ${{ vars.GOOGLE_PLAY_CLOSED_TRACK }}
+          VERSION_CODE: ${{ inputs.version_code || '19' }}
+        run: |
+          python - <<'PY'
+          import json, os, re
+          from google.oauth2.service_account import Credentials
+          from google.auth.transport.requests import AuthorizedSession
+
+          code = os.environ["VERSION_CODE"]
+          source = os.environ["CLOSED_TRACK"]
+          if not re.fullmatch(r"[1-9][0-9]{0,9}", code) or int(code) > 2100000000:
+              raise SystemExit("Invalid version code")
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", source) or source.lower() in {"production", "internal", "beta", "open", "qa", "internalsharing"}:
+              raise SystemExit("Invalid closed track")
+          creds = Credentials.from_service_account_info(
+              json.loads(os.environ["PLAY_CREDENTIAL"]),
+              scopes=["https://www.googleapis.com/auth/androidpublisher"],
+          )
+          session = AuthorizedSession(creds)
+          base = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.boscogest.app/edits"
+
+          def api(method, url, **kwargs):
+              response = session.request(method, url, timeout=60, **kwargs)
+              if not response.ok:
+                  print(f"Google Play API {method}: HTTP {response.status_code}")
+                  try:
+                      print(response.json().get("error", {}).get("message", "Unknown error"))
+                  except ValueError:
+                      pass
+                  raise SystemExit(1)
+              return response.json() if response.content else {}
+
+          edit_id = api("POST", base, json={})["id"]
+          edit = f"{base}/{edit_id}"
+          committed = False
+          try:
+              closed = api("GET", f"{edit}/tracks/{source}")
+              production = api("GET", f"{edit}/tracks/production")
+              candidates = [r for r in closed.get("releases", []) if r.get("status") == "completed" and r.get("versionCodes") == [code]]
+              if len(candidates) != 1:
+                  raise SystemExit("Version is not the unique completed single-bundle release on the closed track")
+              current = production.get("releases", [])
+              if any(r.get("status") != "completed" for r in current):
+                  raise SystemExit("Production contains an unfinished release; review manually")
+              if any(int(v) > int(code) for r in current for v in r.get("versionCodes", [])):
+                  raise SystemExit("Refusing to downgrade production")
+              if any(code in r.get("versionCodes", []) for r in current):
+                  print("Version already present in production")
+              else:
+                  if len(current) > 1 or any(len(r.get("versionCodes", [])) != 1 for r in current):
+                      raise SystemExit("Production has multiple active bundles; review manually")
+                  release = {"versionCodes": [code], "status": "completed"}
+                  for field in ("name", "releaseNotes"):
+                      if field in candidates[0]:
+                          release[field] = candidates[0][field]
+                  api("PUT", f"{edit}/tracks/production", json={"track": "production", "releases": [release]})
+                  api("POST", f"{edit}:validate")
+                  api("POST", f"{edit}:commit")
+                  committed = True
+                  print(f"Version {code} submitted to Google Play production")
+          finally:
+              if not committed:
+                  session.delete(edit, timeout=30)
+          PY

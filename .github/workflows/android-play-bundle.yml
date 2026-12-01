@@ -9,15 +9,15 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/android-play-bundle.yml'
       - 'boscoGest-front/android/app/build.gradle'
       - 'boscoGest-front/capacitor.config.ts'
   workflow_dispatch:
     inputs:
-      publish_closed:
-        description: Publicar en la prueba cerrada de Google Play
-        type: boolean
-        default: false
+      release_channel:
+        description: Canal de publicación de Google Play
+        type: choice
+        options: [none, closed, production]
+        default: none
 
 permissions:
   contents: read
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   bundle:
     name: Build Google Play AAB (signed only with existing upload key)
-    if: ${{ !inputs.publish_closed || github.ref == 'refs/heads/main' }}
+    if: github.event_name != 'workflow_dispatch' || inputs.release_channel == 'none' || github.ref == 'refs/heads/main'
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
     runs-on: ubuntu-latest
@@ -156,17 +156,18 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Publicar en la prueba cerrada
+    name: Publicar en Google Play
     needs: bundle
-    # A deliberate release commit on main may also request the configured closed track.
+    # Public releases require an explicit manual channel selection on main.
     if: >-
-      github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'workflow_dispatch' && inputs.publish_closed) ||
-      (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-closed]')))
+      github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' &&
+      (inputs.release_channel == 'closed' || inputs.release_channel == 'production')
     runs-on: ubuntu-latest
     steps:
       - name: Comprobar configuración de Google Play
+        id: target
         env:
+          CHANNEL: ${{ inputs.release_channel }}
           TRACK: ${{ vars.GOOGLE_PLAY_CLOSED_TRACK }}
           HAS_CREDENTIAL: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' }}
         run: |
@@ -174,11 +175,16 @@ jobs:
             echo "::error::Configura el secreto GOOGLE_PLAY_SERVICE_ACCOUNT_JSON."
             exit 1
           fi
+          if [[ "$CHANNEL" == "production" ]]; then
+            echo "track=production" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "${TRACK,,}" in
             ''|production|beta|open|internal|qa|internalsharing|*:*|*,*|[[:space:]]*|*[[:space:]])
               echo "::error::Configura GOOGLE_PLAY_CLOSED_TRACK con el identificador exacto del canal cerrado de BoscoGest."
               exit 1 ;;
           esac
+          echo "track=$TRACK" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
@@ -192,5 +198,5 @@ jobs:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: com.boscogest.app
           releaseFiles: bundle/app-release.aab
-          tracks: ${{ vars.GOOGLE_PLAY_CLOSED_TRACK }}
+          tracks: ${{ steps.target.outputs.track }}
           status: completed
