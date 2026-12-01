@@ -4,8 +4,33 @@ from fastapi import HTTPException
 import asyncio
 from types import SimpleNamespace
 
-from app.api.v1.magazine_router import archive_page
+from app.api.v1.magazine_router import archive_page, get_archive_catalog
 from app.services import archive_reader
+
+
+@pytest.mark.parametrize("supports_filter", [True, False])
+def test_archive_catalog_forwards_source_and_preserves_pagination(monkeypatch, supports_filter):
+    original_client = httpx.AsyncClient
+
+    def upstream(request):
+        assert request.url.params["publication"] == "Boletín Salesiano"
+        assert request.url.params["page"] == "2"
+        headers = {"X-BoscoChat-Catalog-API": "publication-filter-v1"} if supports_filter else {}
+        return httpx.Response(200, headers=headers, json={
+            "issues": [{"id": 7, "publication": "Boletín Salesiano", "publication_year": 1887, "first_page": 1}],
+            "has_more": True,
+        })
+
+    monkeypatch.setattr(archive_reader.httpx, "AsyncClient", lambda **kwargs: original_client(
+        transport=httpx.MockTransport(upstream), **kwargs))
+    if not supports_filter:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(get_archive_catalog(page=2, publication="Boletín Salesiano", current_user=SimpleNamespace(id=1)))
+        assert error.value.status_code == 503
+    else:
+        catalog = asyncio.run(get_archive_catalog(page=2, publication="Boletín Salesiano", current_user=SimpleNamespace(id=1)))
+        assert [issue.id for issue in catalog.issues] == [7]
+        assert catalog.has_more
 
 
 def test_archive_requires_active_membership():

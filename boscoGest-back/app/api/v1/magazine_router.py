@@ -3,7 +3,7 @@ from pydantic import BaseModel, ValidationError
 from fastapi import HTTPException, Query, APIRouter, Depends, Request, UploadFile, File, Form, status
 from fastapi.responses import RedirectResponse
 from app.services.archive_reader import public_reader_key, read_archive_page
-from typing import List
+from typing import List, Literal
 from app.models.user_model import User
 from app.schemas.magazine import MagazineResponse, MagazineUpdate, MagazineDetails
 from app.utils.auth import get_current_active_user
@@ -65,12 +65,18 @@ class ArchiveCatalog(BaseModel):
 @magazine_router.get("/archive/catalog", response_model=ArchiveCatalog)
 async def get_archive_catalog(
     page: int = Query(1, ge=1),
+    publication: Literal["Boletín Salesiano", "Don Bosco en España"] | None = None,
     current_user: User = Depends(get_current_active_user),
 ):
+    params: dict[str, int | str] = {"page": page}
+    if publication is not None:
+        params["publication"] = publication
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get("https://boscochat.com/api/archive/catalog", params={"page": page})
+            response = await client.get("https://boscochat.com/api/archive/catalog", params=params)
             response.raise_for_status()
+            if publication and response.headers.get("X-BoscoChat-Catalog-API") != "publication-filter-v1":
+                raise HTTPException(status_code=503, detail="El filtro de fuentes del archivo no está disponible")
             return ArchiveCatalog.model_validate_json(response.content)
     except (httpx.HTTPError, ValidationError) as exc:
         raise HTTPException(status_code=503, detail="El archivo de BoscoChat no está disponible") from exc

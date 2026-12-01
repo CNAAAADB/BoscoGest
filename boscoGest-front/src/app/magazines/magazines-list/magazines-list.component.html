@@ -11,6 +11,15 @@
 
   <section aria-labelledby="archive-heading">
     <h2 id="archive-heading">Archivo de BoscoChat</h2>
+    <div class="archive-source-filter">
+      <label for="archive-publication">Fuente de la colección</label>
+      <select id="archive-publication" #archiveSource [value]="archivePublication()"
+              (change)="selectArchivePublication(archiveSource.value)">
+        <option value="">Todas las fuentes</option>
+        <option value="Boletín Salesiano">Boletín Salesiano</option>
+        <option value="Don Bosco en España">Don Bosco en España</option>
+      </select>
+    </div>
     @if (archiveIssues().length) {
       <ul class="archive-issues">
         @for (issue of archiveIssues(); track issue.id) {
@@ -29,7 +38,7 @@
     } @else if (archiveHasMore()) {
       <button mat-button (click)="loadArchive()">Ver más revistas</button>
     } @else if (!archiveIssues().length) {
-      <p>El archivo aún no tiene revistas disponibles.</p>
+      <p>{{ archivePublication() ? 'No hay revistas disponibles para esta fuente.' : 'El archivo aún no tiene revistas disponibles.' }}</p>
     }
   </section>
 
