@@ -104,14 +104,11 @@ jobs:
       - name: Build Android App Bundle
         working-directory: boscoGest-front/android
         env:
-          PUBLISH_CLOSED: ${{ inputs.publish_closed }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           args=()
-          if [[ "$PUBLISH_CLOSED" == "true" ]]; then
-            args+=("-PplayVersionCode=$((5 + GITHUB_RUN_NUMBER))")
-          fi
-          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
-            args+=(assembleRelease)
+          if [[ "$SIGNED" == "true" ]]; then
+            args+=("-PplayVersionCode=$((5 + GITHUB_RUN_NUMBER))" assembleRelease)
           fi
           ./gradlew bundleRelease --no-daemon "${args[@]}"
 
@@ -144,7 +141,7 @@ jobs:
         if: steps.signing.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: BoscoGest-1.2.0-apk
+          name: BoscoGest-1.2.1-apk
           path: boscoGest-front/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
@@ -153,7 +150,7 @@ jobs:
         id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: boscogest-android-1.2.0-${{ steps.verify.outputs.bundle_kind }}
+          name: boscogest-android-1.2.1-${{ steps.verify.outputs.bundle_kind }}
           path: boscoGest-front/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
@@ -161,7 +158,11 @@ jobs:
   publish:
     name: Publicar en la prueba cerrada
     needs: bundle
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_closed
+    # A deliberate release commit on main may also request the configured closed track.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish_closed) ||
+      (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-closed]')))
     runs-on: ubuntu-latest
     steps:
       - name: Comprobar configuración de Google Play
