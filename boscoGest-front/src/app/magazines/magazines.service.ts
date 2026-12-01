@@ -16,12 +16,17 @@ export interface ArchiveIssue {
   publication: string;
   publication_year: number;
   first_page: number;
+  has_cover?: boolean;
+  month?: number | null;
+  issue_number?: number | null;
 }
 
 export interface ArchiveCatalog {
   issues: ArchiveIssue[];
   has_more: boolean;
 }
+
+export type ArchivePublication = '' | 'Boletín Salesiano' | 'Don Bosco en España';
 
 @Injectable({
   providedIn: 'root'
@@ -38,8 +43,14 @@ export class MagazinesService {
     return this.http.get(`${this.apiUrl}/archive/${id}/pages/${page}`, { observe: 'response', responseType: 'blob' });
   }
 
-  getArchiveCatalog(page: number): Observable<ArchiveCatalog> {
-    return this.http.get<ArchiveCatalog>(`${this.apiUrl}/archive/catalog`, { params: { page } });
+  getArchiveCover(id: number): Observable<Blob> {
+    return this.http.get(`${this.apiUrl}/archive/${id}/cover`, { responseType: 'blob' });
+  }
+
+  getArchiveCatalog(page: number, publication: ArchivePublication = ''): Observable<ArchiveCatalog> {
+    const params: Record<string, string | number> = { page };
+    if (publication) params['publication'] = publication;
+    return this.http.get<ArchiveCatalog>(`${this.apiUrl}/archive/catalog`, { params });
   }
 
   getMagazines(): Observable<MagazineDetails[]> {

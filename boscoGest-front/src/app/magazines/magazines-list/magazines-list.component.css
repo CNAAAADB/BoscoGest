@@ -238,18 +238,62 @@
   }
 }
 
+.archive-source-filter {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 20rem;
+  margin-bottom: 1rem;
+}
+
+.archive-source-filter select {
+  font: inherit;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid currentColor;
+  border-radius: 0.35rem;
+}
+
 .archive-issues {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
-  gap: .5rem 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  gap: .75rem;
   padding: 0;
   list-style: none;
 }
 
 .archive-issues a {
-  display: block;
-  padding: .75rem;
-  color: #33466f;
-  background: #f5f6fa;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100%;
+  box-sizing: border-box;
   border-radius: .5rem;
+  gap: .65rem;
+  padding: .5rem;
+  text-decoration: none;
+  color: var(--mat-sys-on-surface, #263340);
+  background: var(--mat-sys-surface-container-low, #f5f6fa);
+  border: 1px solid var(--mat-sys-outline-variant, #d8dce2);
+}
+
+.archive-issues a:hover .archive-title { text-decoration: underline; }
+
+.archive-issues a:focus-visible {
+  outline: 2px solid var(--mat-sys-primary, #385393);
+  outline-offset: 3px;
+}
+
+.archive-cover {
+  aspect-ratio: 4 / 5;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: .3rem;
+  background: var(--mat-sys-surface-container, #eef1f4);
+  color: var(--mat-sys-on-surface-variant, #616975);
+}
+
+.archive-title {
+  padding: 0 .25rem .25rem;
+  font-weight: 600;
+  line-height: 1.35;
 }
