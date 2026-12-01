@@ -11,7 +11,7 @@ from pathlib import Path
 from time import monotonic
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 PAGE_SIZE = 24
 MAX_UPSTREAM_PAGES = 100
@@ -28,6 +28,8 @@ class ArchiveIssue(BaseModel):
     publication_year: int
     first_page: int
     has_cover: bool = False
+    month: int | None = Field(default=None, ge=1, le=12)
+    issue_number: int | None = Field(default=None, ge=1)
 
 
 class ArchiveCatalog(BaseModel):
@@ -59,6 +61,22 @@ async def download_catalog() -> list[ArchiveIssue]:
 class LegacyArchiveCatalog:
     def __init__(self, path: Path = SEED) -> None:
         self.issues = [ArchiveIssue.model_validate(row) for row in json.loads(path.read_text(encoding="utf-8"))]
+        if path == SEED:
+            dates = {
+                (issue_id, year): (month, issue_number)
+                for issue_id, year, month, issue_number in json.loads(
+                    path.with_name("archive_issue_dates.json").read_text(encoding="utf-8")
+                )
+            }
+            self.issues = [
+                ArchiveIssue.model_validate({
+                    **row.model_dump(),
+                    "month": dates[row.id, row.publication_year][0],
+                    "issue_number": dates[row.id, row.publication_year][1],
+                })
+                if row.publication == "Boletín Salesiano" and (row.id, row.publication_year) in dates else row
+                for row in self.issues
+            ]
         self.refresh_at = monotonic() + CACHE_SECONDS
         self.refresh_task: asyncio.Task | None = None
 
@@ -74,7 +92,18 @@ class LegacyArchiveCatalog:
     async def refresh(self) -> None:
         try:
             async with asyncio.timeout(25 * 60):
-                self.issues = await download_catalog()
+                fresh = await download_catalog()
+                prior = {
+                    (issue.id, issue.publication, issue.publication_year, issue.first_page): issue
+                    for issue in self.issues if issue.month is not None
+                }
+                updated = []
+                for item in fresh:
+                    known = prior.get((item.id, item.publication, item.publication_year, item.first_page))
+                    if known is not None and item.month is None:
+                        item = item.model_copy(update={"month": known.month, "issue_number": known.issue_number})
+                    updated.append(item)
+                self.issues = updated
         except (httpx.HTTPError, TimeoutError, ValueError):
             logger.warning("BoscoChat catalog refresh failed; retaining last complete catalog")
             self.refresh_at = monotonic() + RETRY_SECONDS

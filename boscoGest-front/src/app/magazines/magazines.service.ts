@@ -17,6 +17,8 @@ export interface ArchiveIssue {
   publication_year: number;
   first_page: number;
   has_cover?: boolean;
+  month?: number | null;
+  issue_number?: number | null;
 }
 
 export interface ArchiveCatalog {

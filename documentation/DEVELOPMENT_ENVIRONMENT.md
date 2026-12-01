@@ -66,3 +66,9 @@ Configurar snapshots periódicos del volumen DEV solo si los datos de prueba nec
 - Al importar una portada de prueba, confirmar previamente la correspondencia exacta entre la
   publicación, el número o año y el ID de catálogo. Los archivos se nombran `<ID>.jpg` y se
   colocan de forma atómica. No copiar claves, credenciales ni documentos originales a DEV.
+
+Los ejemplares del Boletín Salesiano muestran el mes inicial y el número cuando
+están confirmados. `archive_issue_dates.json` contiene solo tuplas públicas
+`[id, año, mes, número]` verificadas contra la identidad del catálogo; no incluye
+nombres ni rutas de PDF. Las fichas sin fecha contrastada usan su referencia
+para distinguirse sin deducir el mes por el orden de los identificadores.

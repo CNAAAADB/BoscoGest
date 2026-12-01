@@ -16,6 +16,8 @@ import { MagazineDetails } from '../../models/user.model';
 import { AuthService } from '../../auth/auth.service';
 import { MagazineCoverComponent } from '../magazine-cover.component';
 
+const SPANISH_MONTHS = ['ene.', 'feb.', 'mar.', 'abr.', 'may.', 'jun.', 'jul.', 'ago.', 'sep.', 'oct.', 'nov.', 'dic.'];
+
 @Component({
   selector: 'app-magazines-list',
   standalone: true,
@@ -83,6 +85,16 @@ export class MagazinesListComponent implements OnInit {
         this.archiveLoading.set(false);
       }
     });
+  }
+
+  archiveTitle(issue: ArchiveIssue): string {
+    if (issue.publication !== 'Boletín Salesiano') {
+      return `${issue.publication} · ${issue.publication_year}`;
+    }
+    const month = issue.month ? SPANISH_MONTHS[issue.month - 1] : undefined;
+    const date = month ? `${month} ${issue.publication_year}` : String(issue.publication_year);
+    const identity = month && issue.issue_number ? `n.º ${issue.issue_number}` : `ref. ${issue.id}`;
+    return `${issue.publication} · ${date} · ${identity}`;
   }
 
   selectArchivePublication(publication: string): void {

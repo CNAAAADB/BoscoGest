@@ -93,3 +93,27 @@ def test_archive_reader_relays_only_the_requested_page(monkeypatch):
     response = asyncio.run(archive_page(7, 2, SimpleNamespace(id=15, memberships=[SimpleNamespace(is_active=True)])))
     assert response.headers["x-next-page"] == "3"
     assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_catalog_refresh_retains_verified_months_for_matching_issues_only(monkeypatch, tmp_path):
+    import json
+    from app.services import legacy_archive_catalog as legacy
+
+    base = {"publication": "Boletín Salesiano", "publication_year": 1969, "first_page": 1}
+    seed = tmp_path / "catalog.json"
+    seed.write_text(json.dumps([
+        {**base, "id": 4, "month": 6, "issue_number": 6},
+        {**base, "id": 5, "month": 7, "issue_number": 7},
+    ]))
+    catalog = legacy.LegacyArchiveCatalog(seed)
+
+    async def download():
+        return [
+            legacy.ArchiveIssue(id=4, **base),
+            legacy.ArchiveIssue(id=5, **{**base, "publication_year": 1970}),
+            legacy.ArchiveIssue(id=6, **base),
+        ]
+
+    monkeypatch.setattr(legacy, "download_catalog", download)
+    asyncio.run(catalog.refresh())
+    assert [(issue.month, issue.issue_number) for issue in catalog.issues] == [(6, 6), (None, None), (None, None)]

@@ -24,7 +24,7 @@
       <ul class="archive-issues">
         @for (issue of archiveIssues(); track issue.id) {
           <li><a [routerLink]="['/magazines/archivo', issue.id]"
-                 [queryParams]="{ pagina: issue.first_page, titulo: issue.publication, anio: issue.publication_year }">
+                 [queryParams]="{ pagina: issue.first_page, titulo: archiveTitle(issue) }">
             <div class="archive-cover">
               @if (issue.has_cover) {
                 <app-magazine-cover [load]="archiveCover(issue.id)" />
@@ -32,7 +32,7 @@
                 <mat-icon aria-hidden="true">menu_book</mat-icon>
               }
             </div>
-            <span class="archive-title">{{ issue.publication }} · {{ issue.publication_year }}</span>
+            <span class="archive-title">{{ archiveTitle(issue) }}</span>
           </a></li>
         }
       </ul>
