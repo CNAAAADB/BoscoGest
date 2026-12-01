@@ -1,4 +1,5 @@
-import { Component, OnInit, signal, ChangeDetectionStrategy} from '@angular/core';
+import { Component, DestroyRef, OnInit, signal, ChangeDetectionStrategy, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
@@ -9,8 +10,8 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatDialogModule } from '@angular/material/dialog';
 import { Capacitor } from '@capacitor/core';
-import { forkJoin } from 'rxjs';
-import { ArchiveIssue, MagazinesService } from '../magazines.service';
+import { forkJoin, Subscription } from 'rxjs';
+import { ArchiveIssue, ArchivePublication, MagazinesService } from '../magazines.service';
 import { MagazineDetails } from '../../models/user.model';
 import { AuthService } from '../../auth/auth.service';
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
@@ -41,6 +42,9 @@ export class MagazinesListComponent implements OnInit {
   archiveLoading = signal(false);
   archiveError = signal(false);
   archiveHasMore = signal(false);
+  archivePublication = signal<ArchivePublication>('');
+  private readonly destroyRef = inject(DestroyRef);
+  private archiveRequest?: Subscription;
   private nextArchivePage = 1;
 
   magazines = signal<MagazineDetails[]>([]);
@@ -63,7 +67,9 @@ export class MagazinesListComponent implements OnInit {
     if (this.archiveLoading()) return;
     this.archiveLoading.set(true);
     this.archiveError.set(false);
-    this.magazinesService.getArchiveCatalog(this.nextArchivePage).subscribe({
+    this.archiveRequest = this.magazinesService
+      .getArchiveCatalog(this.nextArchivePage, this.archivePublication())
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: ({ issues, has_more }) => {
         this.archiveIssues.update(current => [...current, ...issues]);
         this.archiveHasMore.set(has_more);
@@ -75,6 +81,18 @@ export class MagazinesListComponent implements OnInit {
         this.archiveLoading.set(false);
       }
     });
+  }
+
+  selectArchivePublication(publication: string): void {
+    if (publication !== '' && publication !== 'Boletín Salesiano' && publication !== 'Don Bosco en España') return;
+    if (publication === this.archivePublication()) return;
+    this.archiveRequest?.unsubscribe();
+    this.archivePublication.set(publication);
+    this.archiveIssues.set([]);
+    this.archiveHasMore.set(false);
+    this.archiveLoading.set(false);
+    this.nextArchivePage = 1;
+    this.loadArchive();
   }
 
   loadMagazines(): void {
