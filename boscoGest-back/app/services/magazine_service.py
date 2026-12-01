@@ -1,7 +1,6 @@
 from typing import List
 import uuid
 from fastapi import Depends, HTTPException, status
-from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from app.models.entity_model import Entity
@@ -144,7 +143,9 @@ class MagazineService:
 
         if magazine.entity_id not in self.scope.content_ids(current_user, "magazines", ("create", "update", "delete")):
             raise HTTPException(status_code=404, detail="Magazine not found")
-        return self.scope.decorate(current_user, magazine, "magazines", ("update", "delete"))(self, magazine_id: int, current_user: User) -> str:
+        return self.scope.decorate(current_user, magazine, "magazines", ("update", "delete"))
+
+    def get_magazine_file_url(self, magazine_id: int, current_user: User) -> str:
         magazine = self.magazine_repo.get_by_id(magazine_id)
         if not magazine:
             raise HTTPException(
