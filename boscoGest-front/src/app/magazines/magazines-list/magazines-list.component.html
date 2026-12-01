@@ -11,12 +11,28 @@
 
   <section aria-labelledby="archive-heading">
     <h2 id="archive-heading">Archivo de BoscoChat</h2>
+    <div class="archive-source-filter">
+      <label for="archive-publication">Fuente de la colección</label>
+      <select id="archive-publication" #archiveSource [value]="archivePublication()"
+              (change)="selectArchivePublication(archiveSource.value)">
+        <option value="">Todas las fuentes</option>
+        <option value="Boletín Salesiano">Boletín Salesiano</option>
+        <option value="Don Bosco en España">Don Bosco en España</option>
+      </select>
+    </div>
     @if (archiveIssues().length) {
       <ul class="archive-issues">
         @for (issue of archiveIssues(); track issue.id) {
           <li><a [routerLink]="['/magazines/archivo', issue.id]"
-                 [queryParams]="{ pagina: issue.first_page, titulo: issue.publication, anio: issue.publication_year }">
-            {{ issue.publication }} · {{ issue.publication_year }}
+                 [queryParams]="{ pagina: issue.first_page, titulo: archiveTitle(issue) }">
+            <div class="archive-cover">
+              @if (issue.has_cover) {
+                <app-magazine-cover [load]="archiveCover(issue.id)" />
+              } @else {
+                <mat-icon aria-hidden="true">menu_book</mat-icon>
+              }
+            </div>
+            <span class="archive-title">{{ archiveTitle(issue) }}</span>
           </a></li>
         }
       </ul>
@@ -29,7 +45,7 @@
     } @else if (archiveHasMore()) {
       <button mat-button (click)="loadArchive()">Ver más revistas</button>
     } @else if (!archiveIssues().length) {
-      <p>El archivo aún no tiene revistas disponibles.</p>
+      <p>{{ archivePublication() ? 'No hay revistas disponibles para esta fuente.' : 'El archivo aún no tiene revistas disponibles.' }}</p>
     }
   </section>
 
@@ -43,11 +59,8 @@
       @for (magazine of magazines(); track magazine.id) {
         <mat-card class="magazine-card" (click)="viewMagazine(magazine.id)">
           <div class="magazine-cover">
-            @if (getCoverImage(magazine.id)) {
-              <img
-                [src]="getCoverImage(magazine.id)"
-                class="cover-image"
-                [alt]="magazine.title">
+            @if (supportsLocalPdfPreview) {
+              <app-magazine-cover [load]="localCover(magazine.id)" [pdf]="true" />
             } @else {
               <div class="cover-placeholder">
                 <mat-icon class="placeholder-icon" aria-hidden="true">menu_book</mat-icon>

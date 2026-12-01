@@ -1,15 +1,16 @@
-import httpx
-from pydantic import BaseModel, ValidationError
 from fastapi import HTTPException, Query, APIRouter, Depends, Request, UploadFile, File, Form, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
+from app.services.archive_covers import cover_path
 from app.services.archive_reader import public_reader_key, read_archive_page
-from typing import List
+from app.services.legacy_archive_catalog import ArchiveCatalog, LegacyArchiveCatalog
+from typing import List, Literal
 from app.models.user_model import User
 from app.schemas.magazine import MagazineResponse, MagazineUpdate, MagazineDetails
 from app.utils.auth import get_current_active_user
 from app.services.magazine_service import MagazineService, get_magazine_service
 
 magazine_router = APIRouter(prefix="/magazines", tags=["Magazine Management"])
+legacy_archive_catalog = LegacyArchiveCatalog()
 
 
 @magazine_router.post(
@@ -50,30 +51,34 @@ def get_magazines(
     return service.list_magazines(current_user, skip=skip, limit=limit)
 
 
-class ArchiveIssue(BaseModel):
-    id: int
-    publication: str
-    publication_year: int
-    first_page: int
-
-
-class ArchiveCatalog(BaseModel):
-    issues: list[ArchiveIssue]
-    has_more: bool
-
-
 @magazine_router.get("/archive/catalog", response_model=ArchiveCatalog)
 async def get_archive_catalog(
     page: int = Query(1, ge=1),
+    publication: Literal["Boletín Salesiano", "Don Bosco en España"] | None = None,
     current_user: User = Depends(get_current_active_user),
 ):
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.get("https://boscochat.com/api/archive/catalog", params={"page": page})
-            response.raise_for_status()
-            return ArchiveCatalog.model_validate_json(response.content)
-    except (httpx.HTTPError, ValidationError) as exc:
-        raise HTTPException(status_code=503, detail="El archivo de BoscoChat no está disponible") from exc
+    catalog = legacy_archive_catalog.page(publication, page)
+    if any(m.is_active for m in current_user.memberships):
+        catalog.issues = [
+            issue.model_copy(update={"has_cover": cover_path(issue.id).is_file()})
+            for issue in catalog.issues
+        ]
+    return catalog
+
+
+@magazine_router.get("/archive/{issue_id}/cover")
+def get_archive_cover(issue_id: int, current_user: User = Depends(get_current_active_user)):
+    if not any(m.is_active for m in current_user.memberships):
+        raise HTTPException(403, "Para ver la portada necesitas ser socio activo")
+    if issue_id < 1:
+        raise HTTPException(404, "Portada no disponible")
+    path = cover_path(issue_id)
+    if not path.is_file():
+        raise HTTPException(404, "Portada no disponible")
+    return FileResponse(path, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @magazine_router.get("/archive/reader-key")

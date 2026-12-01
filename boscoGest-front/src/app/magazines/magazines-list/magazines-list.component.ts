@@ -1,4 +1,5 @@
-import { Component, OnInit, signal, ChangeDetectionStrategy} from '@angular/core';
+import { Component, DestroyRef, OnInit, signal, ChangeDetectionStrategy, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
@@ -9,13 +10,13 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatDialogModule } from '@angular/material/dialog';
 import { Capacitor } from '@capacitor/core';
-import { forkJoin } from 'rxjs';
-import { ArchiveIssue, MagazinesService } from '../magazines.service';
+import { Subscription } from 'rxjs';
+import { ArchiveIssue, ArchivePublication, MagazinesService } from '../magazines.service';
 import { MagazineDetails } from '../../models/user.model';
 import { AuthService } from '../../auth/auth.service';
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
+import { MagazineCoverComponent } from '../magazine-cover.component';
 
-GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+const SPANISH_MONTHS = ['ene.', 'feb.', 'mar.', 'abr.', 'may.', 'jun.', 'jul.', 'ago.', 'sep.', 'oct.', 'nov.', 'dic.'];
 
 @Component({
   selector: 'app-magazines-list',
@@ -29,7 +30,8 @@ GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatChipsModule,
-    MatDialogModule
+    MatDialogModule,
+    MagazineCoverComponent
   ],
   templateUrl: './magazines-list.component.html',
   styleUrl: './magazines-list.component.css'
@@ -41,11 +43,17 @@ export class MagazinesListComponent implements OnInit {
   archiveLoading = signal(false);
   archiveError = signal(false);
   archiveHasMore = signal(false);
+  archivePublication = signal<ArchivePublication>('');
+  private readonly destroyRef = inject(DestroyRef);
+  private archiveRequest?: Subscription;
   private nextArchivePage = 1;
 
   magazines = signal<MagazineDetails[]>([]);
   loading = signal<boolean>(true);
-  coverImages = signal<Map<number, string>>(new Map());
+  readonly supportsLocalPdfPreview = !Capacitor.isNativePlatform();
+
+  localCover = (id: number) => () => this.magazinesService.getMagazineFileBlob(id);
+  archiveCover = (id: number) => () => this.magazinesService.getArchiveCover(id);
 
   constructor(
     private magazinesService: MagazinesService,
@@ -63,7 +71,9 @@ export class MagazinesListComponent implements OnInit {
     if (this.archiveLoading()) return;
     this.archiveLoading.set(true);
     this.archiveError.set(false);
-    this.magazinesService.getArchiveCatalog(this.nextArchivePage).subscribe({
+    this.archiveRequest = this.magazinesService
+      .getArchiveCatalog(this.nextArchivePage, this.archivePublication())
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: ({ issues, has_more }) => {
         this.archiveIssues.update(current => [...current, ...issues]);
         this.archiveHasMore.set(has_more);
@@ -77,49 +87,35 @@ export class MagazinesListComponent implements OnInit {
     });
   }
 
+  archiveTitle(issue: ArchiveIssue): string {
+    if (issue.publication !== 'Boletín Salesiano') {
+      return `${issue.publication} · ${issue.publication_year}`;
+    }
+    const month = issue.month ? SPANISH_MONTHS[issue.month - 1] : undefined;
+    const date = month ? `${month} ${issue.publication_year}` : String(issue.publication_year);
+    const identity = month && issue.issue_number ? `n.º ${issue.issue_number}` : `ref. ${issue.id}`;
+    return `${issue.publication} · ${date} · ${identity}`;
+  }
+
+  selectArchivePublication(publication: string): void {
+    if (publication !== '' && publication !== 'Boletín Salesiano' && publication !== 'Don Bosco en España') return;
+    if (publication === this.archivePublication()) return;
+    this.archiveRequest?.unsubscribe();
+    this.archivePublication.set(publication);
+    this.archiveIssues.set([]);
+    this.archiveHasMore.set(false);
+    this.archiveLoading.set(false);
+    this.nextArchivePage = 1;
+    this.loadArchive();
+  }
+
   loadMagazines(): void {
     this.loading.set(true);
-    this.magazinesService.getMagazines().subscribe({
+    this.magazinesService.getMagazines().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (magazines) => {
         this.magazines.set(magazines);
 
-        // Skip PDF cover rendering on native platforms (pdfjs worker
-        // doesn't work reliably in Android/iOS WebView). The template
-        // already shows a placeholder icon when no cover image exists.
-        if (magazines.length > 0 && !Capacitor.isNativePlatform()) {
-          const blobRequests: { [key: number]: any } = {};
-          magazines.forEach(mag => {
-            blobRequests[mag.id] = this.magazinesService.getMagazineFileBlob(mag.id);
-          });
-
-          forkJoin(blobRequests).subscribe({
-            next: (blobs) => {
-              const imageMap = new Map<number, string>();
-
-              const renderPromises = Object.keys(blobs).map(async (idStr) => {
-                const id = parseInt(idStr, 10);
-                const blob = blobs[id] as Blob;
-                try {
-                  const dataUrl = await this.renderFirstPage(blob);
-                  imageMap.set(id, dataUrl);
-                } catch (err) {
-                  console.error(`Error rendering cover for magazine ${id}:`, err);
-                }
-              });
-
-              Promise.all(renderPromises).then(() => {
-                this.coverImages.set(imageMap);
-                this.loading.set(false);
-              });
-            },
-            error: (error) => {
-              console.error('Error loading PDF previews:', error);
-              this.loading.set(false);
-            }
-          });
-        } else {
-          this.loading.set(false);
-        }
+        this.loading.set(false);
       },
       error: (error) => {
         console.error('Error loading magazines:', error);
@@ -130,31 +126,6 @@ export class MagazinesListComponent implements OnInit {
         this.loading.set(false);
       }
     });
-  }
-
-  private async renderFirstPage(blob: Blob): Promise<string> {
-    const arrayBuffer = await blob.arrayBuffer();
-    const pdf = await getDocument({ data: arrayBuffer }).promise;
-    const page = await pdf.getPage(1);
-
-    const scale = 1.5;
-    const viewport = page.getViewport({ scale });
-
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-
-    await page.render({ canvas, viewport }).promise;
-
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-
-    pdf.destroy();
-
-    return dataUrl;
-  }
-
-  getCoverImage(magazineId: number): string | null {
-    return this.coverImages().get(magazineId) || null;
   }
 
   viewMagazine(id: number): void {
